@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import {PHOTO_PLATE_ASSETS} from '../data/civilCatalog';
 import type {InterviewQAItem, PhotoPlateId} from '../types/civil';
-import {apiUrl} from '../utils/apiBase';
+import {postJsonApi} from '../utils/apiBase';
 import {exportInterviewSheetToPdf} from '../utils/exportInterviewPdf';
 
 interface UploadedSourceFile {
@@ -223,26 +223,18 @@ export default function InterviewSheetView({
     setError(null);
 
     try {
-      const response = await fetch(apiUrl('/api/civil/interview-sheet'), {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          files: queuedFiles.map((f) => ({name: f.name, dataUrl: f.dataUrl})),
-          textQuestions: pastedQuestions,
-          maxQuestions,
-        }),
-      });
-
-      const payload = (await response.json()) as {
+      const payload = await postJsonApi<{
         sheetTitle?: string;
         items?: InterviewQAItem[];
         error?: string;
-      };
+      }>('/api/civil/interview-sheet', {
+        files: queuedFiles.map((f) => ({name: f.name, dataUrl: f.dataUrl})),
+        textQuestions: pastedQuestions,
+        maxQuestions,
+      });
 
-      if (!response.ok || !Array.isArray(payload.items)) {
-        throw new Error(
-          payload.error || `Processing failed with status ${response.status}`
-        );
+      if (!Array.isArray(payload.items)) {
+        throw new Error(payload.error || 'The server returned an unexpected response.');
       }
 
       if (payload.items.length === 0) {
