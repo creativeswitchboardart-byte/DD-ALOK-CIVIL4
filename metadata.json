@@ -1,0 +1,6 @@
+{
+  "name": "IS-Draft Studio",
+  "description": "Civil engineering Q&A workbench delivering Indian Standard (IS) code answers, custom technical CAD diagrams, and annotated site photography.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
