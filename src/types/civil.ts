@@ -12,7 +12,13 @@ export type PhotoPlateId =
   | 'pile_foundation'
   | 'steel_truss'
   | 'highway_pavement'
-  | 'hydraulic_water';
+  | 'hydraulic_water'
+  | 'rcc_slab_mesh'
+  | 'brick_masonry'
+  | 'concrete_pour'
+  | 'retaining_wall'
+  | 'soil_lab'
+  | 'psc_bridge';
 
 export interface IsCodeCitation {
   code: string;
@@ -122,6 +128,7 @@ export interface InterviewQAItem {
   keyPoints: string[];
   isCodes: string[];
   formula?: string;
+  diagramId?: string;
   diagramTitle: string;
   diagramSvg: string;
   photoPlateId: PhotoPlateId;

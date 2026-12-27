@@ -1,6 +1,13 @@
 import {jsPDF} from 'jspdf';
 import {PHOTO_PLATE_ASSETS} from '../data/civilCatalog';
-import type {InterviewQAItem} from '../types/civil';
+import {resolveDiagramSvg} from '../data/offlineCivilEngine';
+import type {InterviewQAItem, PhotoPlateId} from '../types/civil';
+
+export interface ExportPdfOptions {
+  startIndex?: number;
+  endIndex?: number;
+  onProgress?: (current: number, total: number, phase: string) => void;
+}
 
 function cleanPdfText(input: string): string {
   return (input || '')
@@ -15,14 +22,28 @@ function cleanPdfText(input: string): string {
     .replace(/\u00B2/g, '^2')
     .replace(/\u00B3/g, '^3')
     .replace(/\u00B7/g, ' | ')
+    .replace(/\u221A/g, 'sqrt')
+    .replace(/\u03C4/g, 'tau')
+    .replace(/\u03C3/g, 'sigma')
+    .replace(/\u03B3/g, 'gamma')
+    .replace(/\u03B5/g, 'eps')
+    .replace(/\u03A3/g, 'Sum ')
+    .replace(/\u03B8/g, 'theta')
+    .replace(/\u03B4/g, 'delta')
+    .replace(/\u03BC/g, 'mu')
+    .replace(/\u2192/g, '->')
+    .replace(/\u21D2/g, '=>')
+    .replace(/\u2248/g, '~=')
+    .replace(/\u00B1/g, '+/-')
+    .replace(/[^\x20-\x7E]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-async function svgMarkupToPngDataUrl(
+async function svgMarkupToJpegDataUrl(
   rawSvg: string,
-  width = 1200,
-  height = 660
+  width = 1040,
+  height = 600
 ): Promise<string | null> {
   if (!rawSvg || !rawSvg.trim().startsWith('<svg')) return null;
 
@@ -36,7 +57,7 @@ async function svgMarkupToPngDataUrl(
       svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     }
     if (!svgEl.getAttribute('viewBox')) {
-      svgEl.setAttribute('viewBox', '0 0 800 440');
+      svgEl.setAttribute('viewBox', '0 0 800 480');
     }
     svgEl.setAttribute('width', String(width));
     svgEl.setAttribute('height', String(height));
@@ -64,7 +85,7 @@ async function svgMarkupToPngDataUrl(
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
-      return canvas.toDataURL('image/png');
+      return canvas.toDataURL('image/jpeg', 0.88);
     } finally {
       URL.revokeObjectURL(objectUrl);
     }
@@ -83,8 +104,9 @@ async function photoUrlToJpegDataUrl(url: string): Promise<string | null> {
       el.src = url;
     });
 
-    const targetW = 960;
-    const targetH = Math.round((img.naturalHeight / img.naturalWidth) * targetW) || 540;
+    const targetW = 760;
+    const targetH =
+      Math.round((img.naturalHeight / img.naturalWidth) * targetW) || 428;
     const canvas = document.createElement('canvas');
     canvas.width = targetW;
     canvas.height = targetH;
@@ -94,16 +116,74 @@ async function photoUrlToJpegDataUrl(url: string): Promise<string | null> {
     ctx.fillStyle = '#0F172A';
     ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(img, 0, 0, targetW, targetH);
-    return canvas.toDataURL('image/jpeg', 0.88);
+    return canvas.toDataURL('image/jpeg', 0.82);
   } catch {
     return null;
   }
 }
 
+function hashKey(str: string): string {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h).toString(36);
+}
+
+/**
+ * High-performance multi-page A4 PDF exporter supporting 1 to 1,000+ civil engineering Q&As.
+ * Deduplicates and caches rasterized CAD diagrams and site photos via jsPDF XObject aliases,
+ * keeping even a 1,000-question illustrated PDF compact and fast on mobile devices.
+ */
 export async function exportInterviewSheetToPdf(
   sheetTitle: string,
-  items: InterviewQAItem[]
+  allItems: InterviewQAItem[],
+  options: ExportPdfOptions = {}
 ): Promise<void> {
+  const startIdx = Math.max(0, options.startIndex ?? 0);
+  const endIdx = Math.min(allItems.length, options.endIndex ?? allItems.length);
+  const items = allItems.slice(startIdx, endIdx);
+  if (items.length === 0) return;
+
+  const onProgress = options.onProgress;
+
+  // Step 1: Collect unique diagrams & unique site photo plates across this export range
+  const uniqueDiagrams = new Map<string, string>(); // alias -> svgMarkup
+  const uniquePlates = new Set<PhotoPlateId>();
+
+  const itemKeys = items.map((item) => {
+    const svg = resolveDiagramSvg(item);
+    const diagAlias = item.diagramId
+      ? `diag_${item.diagramId}`
+      : `diag_${hashKey(svg)}`;
+    if (!uniqueDiagrams.has(diagAlias)) {
+      uniqueDiagrams.set(diagAlias, svg);
+    }
+    const plateId: PhotoPlateId = PHOTO_PLATE_ASSETS[item.photoPlateId]
+      ? item.photoPlateId
+      : 'rcc_rebar';
+    uniquePlates.add(plateId);
+    return {diagAlias, plateId};
+  });
+
+  onProgress?.(0, items.length, 'Rasterizing CAD diagrams & site photos...');
+
+  // Rasterize each unique diagram & photo ONCE
+  const diagramCache = new Map<string, string | null>();
+  const photoCache = new Map<PhotoPlateId, string | null>();
+
+  await Promise.all([
+    ...Array.from(uniqueDiagrams.entries()).map(async ([alias, svg]) => {
+      const jpg = await svgMarkupToJpegDataUrl(svg, 1040, 600);
+      diagramCache.set(alias, jpg);
+    }),
+    ...Array.from(uniquePlates).map(async (plateId) => {
+      const plate = PHOTO_PLATE_ASSETS[plateId];
+      const jpg = await photoUrlToJpegDataUrl(plate.src);
+      photoCache.set(plateId, jpg);
+    }),
+  ]);
+
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -117,27 +197,23 @@ export async function exportInterviewSheetToPdf(
   const contentW = pageW - marginX * 2; // 182 mm
   const bottomLimit = pageH - 16;
 
-  // Pre-render all diagrams & site photos concurrently for fast export
-  const renderedAssets = await Promise.all(
-    items.map(async (item) => {
-      const plate = PHOTO_PLATE_ASSETS[item.photoPlateId] ?? PHOTO_PLATE_ASSETS.rcc_rebar;
-      const [diagramPng, photoJpg] = await Promise.all([
-        svgMarkupToPngDataUrl(item.diagramSvg, 1200, 660),
-        photoUrlToJpegDataUrl(plate.src),
-      ]);
-      return {diagramPng, photoJpg, plate};
-    })
-  );
-
   // Page 1 Document Header
   let cursorY = 16;
-  doc.setFillColor(15, 23, 42); // slate-900 bar
+  doc.setFillColor(15, 23, 42);
   doc.rect(marginX, cursorY, contentW, 22, 'F');
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text(cleanPdfText(sheetTitle || 'Civil Engineering Interview Q&A Pack'), marginX + 5, cursorY + 9);
+  doc.setFontSize(13.5);
+  const rangeTag =
+    startIdx > 0 || endIdx < allItems.length
+      ? ` (Q${startIdx + 1}-Q${endIdx})`
+      : '';
+  doc.text(
+    cleanPdfText(`${sheetTitle || 'Civil Engineering Interview Q&A Pack'}${rangeTag}`),
+    marginX + 5,
+    cursorY + 9
+  );
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -157,11 +233,14 @@ export async function exportInterviewSheetToPdf(
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const assets = renderedAssets[i];
+    const globalNumber = startIdx + i + 1;
+    const {diagAlias, plateId} = itemKeys[i];
+    const plate = PHOTO_PLATE_ASSETS[plateId];
+    const diagramJpg = diagramCache.get(diagAlias);
+    const photoJpg = photoCache.get(plateId);
 
-    // Measure approximate height needed for this Q&A card so it doesn't break awkwardly
     const qLines = doc.splitTextToSize(
-      `Q${i + 1}. ${cleanPdfText(item.question)}`,
+      `Q${globalNumber}. ${cleanPdfText(item.question)}`,
       contentW - 4
     ) as string[];
     const ansLines = doc.splitTextToSize(
@@ -170,14 +249,14 @@ export async function exportInterviewSheetToPdf(
     ) as string[];
     const keyPointsCount = Math.min(4, item.keyPoints?.length || 0);
     const hasFormula = Boolean(item.formula && item.formula.trim());
-    const mediaHeight = 56; // diagram + photo side by side + captions
+    const mediaHeight = 56;
 
     const estimatedCardHeight =
-      qLines.length * 5.2 +
-      7 + // IS codes line
-      ansLines.length * 4.5 +
-      8 + // answer box padding
-      keyPointsCount * 4.8 +
+      qLines.length * 5.0 +
+      7 +
+      ansLines.length * 4.4 +
+      8 +
+      keyPointsCount * 4.5 +
       (hasFormula ? 8 : 0) +
       mediaHeight +
       14;
@@ -187,7 +266,7 @@ export async function exportInterviewSheetToPdf(
       cursorY = 16;
     }
 
-    // Top rule for each question block
+    // Divider rule
     doc.setDrawColor(203, 213, 225);
     doc.setLineWidth(0.35);
     doc.line(marginX, cursorY, marginX + contentW, cursorY);
@@ -195,57 +274,57 @@ export async function exportInterviewSheetToPdf(
 
     // Question Heading
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
+    doc.setFontSize(10.2);
     doc.setTextColor(15, 23, 42);
     doc.text(qLines, marginX, cursorY);
-    cursorY += qLines.length * 4.8 + 1.5;
+    cursorY += qLines.length * 4.6 + 1.5;
 
-    // Discipline + IS Code Reference line
+    // Discipline + IS Code line
     doc.setFont('courier', 'bold');
-    doc.setFontSize(8.2);
-    doc.setTextColor(29, 78, 216); // blue-700
+    doc.setFontSize(8.0);
+    doc.setTextColor(29, 78, 216);
     const codesLine = cleanPdfText(
       `${item.discipline}  |  ${(item.isCodes || []).join('  |  ')}`
     );
     const wrappedCodes = doc.splitTextToSize(codesLine, contentW) as string[];
     doc.text(wrappedCodes, marginX, cursorY);
-    cursorY += wrappedCodes.length * 4 + 2;
+    cursorY += wrappedCodes.length * 3.8 + 2;
 
     // Short Interview Answer Box
-    const ansBoxH = ansLines.length * 4.5 + 7;
+    const ansBoxH = ansLines.length * 4.3 + 7;
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(226, 232, 240);
     doc.roundedRect(marginX, cursorY, contentW, ansBoxH, 1.5, 1.5, 'FD');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
+    doc.setFontSize(7.4);
     doc.setTextColor(71, 85, 105);
     doc.text('SHORT INTERVIEW ANSWER', marginX + 3.5, cursorY + 4);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.2);
+    doc.setFontSize(9.0);
     doc.setTextColor(15, 23, 42);
-    doc.text(ansLines, marginX + 3.5, cursorY + 8.5);
-    cursorY += ansBoxH + 3.5;
+    doc.text(ansLines, marginX + 3.5, cursorY + 8.3);
+    cursorY += ansBoxH + 3.2;
 
     // Quick Recall Key Points
     if (item.keyPoints && item.keyPoints.length > 0) {
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
+      doc.setFontSize(8.3);
       doc.setTextColor(51, 65, 85);
       for (const kp of item.keyPoints.slice(0, 4)) {
         const kpLines = doc.splitTextToSize(
           `- ${cleanPdfText(kp)}`,
           contentW - 4
         ) as string[];
-        if (cursorY + kpLines.length * 4 > bottomLimit) {
+        if (cursorY + kpLines.length * 3.8 > bottomLimit) {
           doc.addPage();
           cursorY = 16;
         }
         doc.text(kpLines, marginX + 2, cursorY);
-        cursorY += kpLines.length * 4 + 0.8;
+        cursorY += kpLines.length * 3.8 + 0.7;
       }
-      cursorY += 1.5;
+      cursorY += 1.4;
     }
 
     // Optional Formula Bar
@@ -254,47 +333,42 @@ export async function exportInterviewSheetToPdf(
         `Formula: ${cleanPdfText(item.formula)}`,
         contentW - 6
       ) as string[];
-      if (cursorY + fLines.length * 4 + 4 > bottomLimit) {
+      if (cursorY + fLines.length * 3.8 + 4 > bottomLimit) {
         doc.addPage();
         cursorY = 16;
       }
       doc.setFont('courier', 'bold');
-      doc.setFontSize(8.2);
-      doc.setTextColor(180, 83, 9); // amber-700
+      doc.setFontSize(8.0);
+      doc.setTextColor(180, 83, 9);
       doc.text(fLines, marginX + 2, cursorY + 1);
-      cursorY += fLines.length * 4 + 3;
+      cursorY += fLines.length * 3.8 + 2.8;
     }
 
-    // Side-by-Side Technical CAD Diagram & Site Photo
+    // Side-by-Side Technical CAD Diagram & Site Photo (reusing jsPDF XObject alias!)
     if (cursorY + 56 > bottomLimit) {
       doc.addPage();
       cursorY = 16;
     }
 
     const colGap = 4;
-    const boxW = (contentW - colGap) / 2; // 89 mm each
-    const imgH = 48;
+    const boxW = (contentW - colGap) / 2;
+    const imgH = 47;
 
     // Left: CAD Diagram Box
     doc.setDrawColor(203, 213, 225);
     doc.setFillColor(255, 255, 255);
     doc.rect(marginX, cursorY, boxW, imgH, 'FD');
-    if (assets.diagramPng) {
+    if (diagramJpg) {
       doc.addImage(
-        assets.diagramPng,
-        'PNG',
-        marginX + 1,
-        cursorY + 1,
-        boxW - 2,
-        imgH - 2,
-        undefined,
+        diagramJpg,
+        'JPEG',
+        marginX + 0.8,
+        cursorY + 0.8,
+        boxW - 1.6,
+        imgH - 1.6,
+        diagAlias,
         'FAST'
       );
-    } else {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(100, 116, 139);
-      doc.text('Technical CAD Diagram', marginX + 4, cursorY + 24);
     }
 
     // Right: Site Photo Box
@@ -302,41 +376,57 @@ export async function exportInterviewSheetToPdf(
     doc.setDrawColor(203, 213, 225);
     doc.setFillColor(15, 23, 42);
     doc.rect(rightX, cursorY, boxW, imgH, 'FD');
-    if (assets.photoJpg) {
+    if (photoJpg) {
       doc.addImage(
-        assets.photoJpg,
+        photoJpg,
         'JPEG',
         rightX + 0.5,
         cursorY + 0.5,
         boxW - 1,
         imgH - 1,
-        undefined,
+        `photo_${plateId}`,
         'FAST'
       );
     }
 
-    // Captions below Diagram & Photo
-    cursorY += imgH + 3.5;
+    // Captions
+    cursorY += imgH + 3.4;
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.4);
+    doc.setFontSize(7.2);
     doc.setTextColor(71, 85, 105);
 
     const diagCapLines = doc.splitTextToSize(
-      `Diagram: ${cleanPdfText(item.diagramTitle || 'Technical CAD Detail')}`,
+      `CAD Detail: ${cleanPdfText(item.diagramTitle || 'Technical CAD Detail')}`,
       boxW
     ) as string[];
     const photoCapLines = doc.splitTextToSize(
-      `Site Photo (${cleanPdfText(assets.plate.title)}): ${cleanPdfText(item.photoCaption)}`,
+      `Site Photo (${cleanPdfText(plate.title)}): ${cleanPdfText(item.photoCaption)}`,
       boxW
     ) as string[];
 
     doc.text(diagCapLines.slice(0, 2), marginX, cursorY);
     doc.text(photoCapLines.slice(0, 2), rightX, cursorY);
 
-    cursorY += Math.max(diagCapLines.slice(0, 2).length, photoCapLines.slice(0, 2).length) * 3.4 + 6;
+    cursorY +=
+      Math.max(
+        diagCapLines.slice(0, 2).length,
+        photoCapLines.slice(0, 2).length
+      ) *
+        3.2 +
+      5.5;
+
+    // Report progress and yield so mobile Android UI never freezes
+    if ((i + 1) % 15 === 0 || i === items.length - 1) {
+      onProgress?.(
+        i + 1,
+        items.length,
+        `Building PDF (${i + 1} / ${items.length} questions)...`
+      );
+      await new Promise((r) => setTimeout(r, 0));
+    }
   }
 
-  // Page Numbers & Footer on all pages
+  // Page Numbers & Footer
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
@@ -351,15 +441,14 @@ export async function exportInterviewSheetToPdf(
       marginX,
       pageH - 7.5
     );
-    doc.text(
-      `Page ${p} of ${totalPages}`,
-      pageW - marginX,
-      pageH - 7.5,
-      {align: 'right'}
-    );
+    doc.text(`Page ${p} of ${totalPages}`, pageW - marginX, pageH - 7.5, {
+      align: 'right',
+    });
   }
 
-  const slug = cleanPdfText(sheetTitle || 'civil-interview-is-code-brief')
+  const slug = cleanPdfText(
+    `${sheetTitle || 'civil-interview-is-code-brief'}${rangeTag}`
+  )
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');

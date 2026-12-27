@@ -11,26 +11,44 @@ import {
   ArrowUp,
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  Cpu,
   Download,
   FileText,
   FileUp,
   Loader2,
   Pencil,
+  Search,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import {PHOTO_PLATE_ASSETS} from '../data/civilCatalog';
-import type {InterviewQAItem, PhotoPlateId} from '../types/civil';
-import {postJsonApi} from '../utils/apiBase';
+import {DISCIPLINES, PHOTO_PLATE_ASSETS} from '../data/civilCatalog';
+import {
+  answerInterviewQuestionOffline,
+  resolveDiagramSvg,
+} from '../data/offlineCivilEngine';
+import type {
+  CivilDiscipline,
+  InterviewQAItem,
+  PhotoPlateId,
+} from '../types/civil';
+import {postJsonApi, shouldDefaultToOfflineEngine} from '../utils/apiBase';
 import {exportInterviewSheetToPdf} from '../utils/exportInterviewPdf';
+import {
+  extractQuestionsFromPdfFile,
+  extractQuestionsFromTextFile,
+  splitTextIntoQuestions,
+} from '../utils/extractQuestions';
 
 interface UploadedSourceFile {
   id: string;
+  file: File;
   name: string;
   sizeBytes: number;
   mimeType: string;
-  dataUrl: string;
+  previewUrl?: string;
 }
 
 interface InterviewSheetViewProps {
@@ -39,6 +57,10 @@ interface InterviewSheetViewProps {
   items: InterviewQAItem[];
   onItemsChange: (items: InterviewQAItem[]) => void;
 }
+
+type ProcessorEngine = 'offline' | 'ai';
+
+const PAGE_SIZE = 20;
 
 const ALLOWED_SVG_TAGS = new Set([
   'svg',
@@ -95,7 +117,7 @@ function sanitizeInlineSvg(raw: string): string {
     };
     walk(svgEl);
     if (!svgEl.getAttribute('viewBox')) {
-      svgEl.setAttribute('viewBox', '0 0 800 440');
+      svgEl.setAttribute('viewBox', '0 0 800 480');
     }
     svgEl.removeAttribute('width');
     svgEl.removeAttribute('height');
@@ -111,8 +133,21 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function SafeDiagramThumb({svg}: {svg: string}) {
-  const clean = useMemo(() => sanitizeInlineSvg(svg), [svg]);
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed to read file'));
+    };
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function SafeDiagramThumb({item}: {item: InterviewQAItem}) {
+  const svgMarkup = resolveDiagramSvg(item);
+  const clean = useMemo(() => sanitizeInlineSvg(svgMarkup), [svgMarkup]);
   if (!clean) {
     return (
       <div className="flex aspect-[16/9] w-full items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-xs text-slate-400">
@@ -128,73 +163,178 @@ function SafeDiagramThumb({svg}: {svg: string}) {
   );
 }
 
+const STARTER_INTERVIEW_SERIES = [
+  'What is highway camber and its recommended IRC:73 values for bituminous and concrete roads?',
+  'Explain superelevation formula (e + f = V²/127R) and maximum limits per IRC:38.',
+  'What are the minimum nominal clear cover requirements for slab, beam, column, and footing per IS 456:2000?',
+  'What are the minimum and maximum longitudinal reinforcement and lateral tie rules for RCC columns per IS 456 & IS 13920?',
+  'Differentiate between one-way slab and two-way slab with cranked bar detailing per IS 456.',
+  'Explain the concrete slump cone test procedure and workability ranges per IS 1199:2018.',
+  'What are the minimum formwork stripping times and curing periods for OPC concrete per IS 456 Cl. 11 & 13?',
+  'How do you calculate Bar Bending Schedule (BBS) steel unit weight (D²/162) and bend deductions per IS 2502?',
+  'Explain development length (Ld) and lap splice rules for tension and compression bars per IS 456 Cl. 26.2.',
+  'Compare Standard Proctor vs Modified Proctor compaction tests and CBR per IS 2720.',
+  'Explain Terzaghi and IS 6403 bearing capacity equations and water table correction.',
+  'What are pile spacing, pile cap embedment, and initial/routine load test criteria per IS 2911?',
+  'Explain stability checks (overturning, sliding, middle-third) and weep holes for a cantilever retaining wall.',
+  'Compare English bond vs Flemish bond brickwork, modular brick size, and IS 1200 opening deductions.',
+  'Explain bolted connection pitch, edge distance, and maximum slenderness ratio KL/r per IS 800:2007.',
+  'List drinking water quality acceptable and permissible limits (pH, TDS, turbidity, hardness) per IS 10500:2012.',
+  'What are concrete grade, crack width limit, and joint waterstop requirements for RCC water tanks per IS 3370:2021?',
+  'Explain pre-tensioning vs post-tensioning and prestress losses per IS 1343:2012.',
+];
+
 export default function InterviewSheetView({
   sheetTitle,
   onSheetTitleChange,
   items,
   onItemsChange,
 }: InterviewSheetViewProps) {
+  const [processorEngine, setProcessorEngine] = useState<ProcessorEngine>(() =>
+    shouldDefaultToOfflineEngine() ? 'offline' : 'offline'
+  );
   const [queuedFiles, setQueuedFiles] = useState<UploadedSourceFile[]>([]);
   const [pastedQuestions, setPastedQuestions] = useState('');
-  const [maxQuestions, setMaxQuestions] = useState<number>(6);
+  const [maxQuestions, setMaxQuestions] = useState<number>(1000);
   const [appendMode, setAppendMode] = useState<boolean>(true);
   const [isDragging, setIsDragging] = useState(false);
 
   const [isProcessing, setIsProcessing] = useState(false);
+  const [processStatus, setProcessStatus] = useState<string>('');
+  const [processPercent, setProcessPercent] = useState<number>(0);
+
   const [isExporting, setIsExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string>('');
+  const [exportRange, setExportRange] = useState<string>('all');
+
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [brokenPhotos, setBrokenPhotos] = useState<Record<string, boolean>>({});
 
+  // Search, filter & pagination for smooth handling of 1,000+ Q&As on Android & Web
+  const [searchQuery, setSearchQuery] = useState('');
+  const [disciplineFilter, setDisciplineFilter] = useState<
+    'All Disciplines' | CivilDiscipline
+  >('All Disciplines');
+  const [currentPage, setCurrentPage] = useState(1);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const filteredIndexedItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items
+      .map((item, globalIndex) => ({item, globalIndex}))
+      .filter(({item}) => {
+        if (
+          disciplineFilter !== 'All Disciplines' &&
+          item.discipline !== disciplineFilter
+        ) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          item.question.toLowerCase().includes(q) ||
+          item.interviewAnswer.toLowerCase().includes(q) ||
+          item.isCodes.some((c) => c.toLowerCase().includes(q))
+        );
+      });
+  }, [items, searchQuery, disciplineFilter]);
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredIndexedItems.length / PAGE_SIZE)
+  );
+  const safePage = Math.min(currentPage, totalPages);
+  const visiblePageItems = filteredIndexedItems.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
+  );
+
+  // Build export chunk choices when deck has > 100 items
+  const exportRangeOptions = useMemo(() => {
+    const opts: Array<{value: string; label: string; start: number; end: number}> = [
+      {
+        value: 'all',
+        label: `All Questions (1–${items.length})`,
+        start: 0,
+        end: items.length,
+      },
+    ];
+    if (items.length > 100) {
+      const step = 100;
+      for (let s = 0; s < items.length; s += step) {
+        const e = Math.min(items.length, s + step);
+        opts.push({
+          value: `${s}-${e}`,
+          label: `Part ${Math.floor(s / step) + 1} (Q${s + 1}–Q${e})`,
+          start: s,
+          end: e,
+        });
+      }
+    }
+    return opts;
+  }, [items.length]);
 
   const ingestFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     setError(null);
 
-    const acceptedTypes = new Set([
-      'application/pdf',
-      'image/jpeg',
-      'image/png',
-      'image/webp',
-    ]);
-
-    const remainingSlots = Math.max(0, 5 - queuedFiles.length);
+    const remainingSlots = Math.max(0, 8 - queuedFiles.length);
     const chosen = Array.from(fileList).slice(0, remainingSlots);
-
     if (chosen.length === 0) {
-      setError('Maximum 5 files can be uploaded in a single extraction batch.');
+      setError('Maximum 8 files can be queued in a single batch.');
       return;
     }
 
+    const added: UploadedSourceFile[] = [];
+    let hasImageFile = false;
+
     for (const file of chosen) {
-      if (!acceptedTypes.has(file.type)) {
+      const lower = file.name.toLowerCase();
+      const isPdf =
+        file.type === 'application/pdf' || lower.endsWith('.pdf');
+      const isTxt =
+        file.type === 'text/plain' ||
+        file.type === 'text/csv' ||
+        lower.endsWith('.txt') ||
+        lower.endsWith('.csv');
+      const isImg = ['image/jpeg', 'image/png', 'image/webp'].includes(
+        file.type
+      );
+
+      if (!isPdf && !isTxt && !isImg) {
         setError(
-          `"${file.name}" is not supported. Upload PDF, JPG, PNG, or WebP files.`
+          `"${file.name}" is not supported. Upload PDF, TXT, CSV, JPG, PNG, or WebP files.`
         );
         continue;
       }
-      if (file.size > 12 * 1024 * 1024) {
-        setError(`"${file.name}" exceeds the 12 MB per-file limit.`);
+      if (file.size > 40 * 1024 * 1024) {
+        setError(`"${file.name}" exceeds the 40 MB per-file limit.`);
         continue;
       }
+      if (isImg) hasImageFile = true;
 
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setQueuedFiles((prev) => [
-            ...prev.slice(0, 4),
-            {
-              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-              name: file.name,
-              sizeBytes: file.size,
-              mimeType: file.type,
-              dataUrl: reader.result as string,
-            },
-          ]);
-        }
-      };
-      reader.readAsDataURL(file);
+      added.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        name: file.name,
+        sizeBytes: file.size,
+        mimeType: isPdf
+          ? 'application/pdf'
+          : isTxt
+            ? 'text/plain'
+            : file.type,
+        previewUrl: isImg ? URL.createObjectURL(file) : undefined,
+      });
+    }
+
+    if (added.length > 0) {
+      setQueuedFiles((prev) => [...prev, ...added].slice(0, 8));
+      // If user uploads photos on web, auto-switch to AI OCR mode (offline engine parses PDF/TXT/CSV/text)
+      if (hasImageFile && !shouldDefaultToOfflineEngine()) {
+        setProcessorEngine('ai');
+        setMaxQuestions((prev) => Math.min(prev, 10));
+      }
     }
   };
 
@@ -211,49 +351,160 @@ export default function InterviewSheetView({
     ingestFiles(e.dataTransfer.files);
   };
 
+  const runOfflineBatchEnrichment = async (
+    rawQuestions: string[],
+    sourceName: string
+  ) => {
+    const capped = rawQuestions.slice(0, Math.min(1200, maxQuestions));
+    const built: InterviewQAItem[] = [];
+    const total = capped.length;
+
+    for (let i = 0; i < total; i++) {
+      built.push(answerInterviewQuestionOffline(capped[i], i, sourceName));
+      if ((i + 1) % 40 === 0 || i === total - 1) {
+        setProcessStatus(
+          `Adding IS-code answers, CAD diagrams & site photos (${i + 1} / ${total})...`
+        );
+        setProcessPercent(Math.round(((i + 1) / total) * 100));
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+
+    if (!appendMode || items.length === 0) {
+      onItemsChange(built);
+    } else {
+      onItemsChange([...items, ...built]);
+    }
+    setCurrentPage(1);
+    setExportRange('all');
+  };
+
   const handleProcessUpload = async () => {
     if (queuedFiles.length === 0 && pastedQuestions.trim().length < 3) {
       setError(
-        'Upload a PDF or photo containing questions, or type/paste questions below.'
+        'Upload a PDF/TXT/CSV or photo containing questions, or paste your question list below.'
       );
       return;
     }
 
     setIsProcessing(true);
     setError(null);
+    setProcessPercent(0);
+    setProcessStatus('Starting extraction...');
 
     try {
-      const payload = await postJsonApi<{
-        sheetTitle?: string;
-        items?: InterviewQAItem[];
-        error?: string;
-      }>('/api/civil/interview-sheet', {
-        files: queuedFiles.map((f) => ({name: f.name, dataUrl: f.dataUrl})),
-        textQuestions: pastedQuestions,
-        maxQuestions,
-      });
+      if (processorEngine === 'offline') {
+        const extracted: string[] = [];
+        const sourceLabels: string[] = [];
+        let sawImageOnly = false;
+        let sawScannedPdf = false;
 
-      if (!Array.isArray(payload.items)) {
-        throw new Error(payload.error || 'The server returned an unexpected response.');
-      }
-
-      if (payload.items.length === 0) {
-        throw new Error(
-          'No civil engineering questions were detected in the uploaded files. Try a clearer photo or paste the questions.'
-        );
-      }
-
-      if (!appendMode || items.length === 0) {
-        if (payload.sheetTitle) {
-          onSheetTitleChange(payload.sheetTitle);
+        for (const qf of queuedFiles) {
+          sourceLabels.push(qf.name);
+          if (qf.mimeType === 'application/pdf') {
+            setProcessStatus(`Reading PDF "${qf.name}"...`);
+            const res = await extractQuestionsFromPdfFile(
+              qf.file,
+              maxQuestions,
+              (prog) => {
+                setProcessStatus(
+                  `Reading "${qf.name}" — Page ${prog.currentPage} of ${prog.totalPages}...`
+                );
+                setProcessPercent(
+                  Math.min(
+                    45,
+                    Math.round((prog.currentPage / Math.max(1, prog.totalPages)) * 45)
+                  )
+                );
+              }
+            );
+            if (res.rawCharCount < 30 && res.pageCount > 0) {
+              sawScannedPdf = true;
+            }
+            extracted.push(...res.questions);
+          } else if (qf.mimeType === 'text/plain') {
+            setProcessStatus(`Reading text file "${qf.name}"...`);
+            const list = await extractQuestionsFromTextFile(qf.file, maxQuestions);
+            extracted.push(...list);
+          } else if (qf.mimeType.startsWith('image/')) {
+            sawImageOnly = true;
+          }
         }
-        onItemsChange(payload.items);
-      } else {
-        onItemsChange([...items, ...payload.items]);
-      }
 
-      setQueuedFiles([]);
-      setPastedQuestions('');
+        if (pastedQuestions.trim().length >= 3) {
+          extracted.push(...splitTextIntoQuestions(pastedQuestions, maxQuestions));
+          if (sourceLabels.length === 0) sourceLabels.push('Pasted Questions');
+        }
+
+        // Deduplicate combined questions across files
+        const seen = new Set<string>();
+        const uniqueQuestions: string[] = [];
+        for (const q of extracted) {
+          const key = q.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          uniqueQuestions.push(q);
+          if (uniqueQuestions.length >= maxQuestions) break;
+        }
+
+        if (uniqueQuestions.length === 0) {
+          if (sawImageOnly || sawScannedPdf) {
+            throw new Error(
+              sawImageOnly
+                ? 'Handwritten/image photos require Live Gemini AI Vision mode (switch Engine Mode above to Live Gemini AI, or paste/upload a text-based PDF/TXT).'
+                : 'This PDF appears to be scanned images without selectable text. Switch Engine Mode to Live Gemini AI (for up to 10 questions per batch) or upload a searchable PDF/TXT.'
+            );
+          }
+          throw new Error(
+            'No civil engineering questions were detected. Make sure questions are numbered (e.g. 1., Q1.) or end with a question mark (?).'
+          );
+        }
+
+        const label =
+          sourceLabels.length > 0
+            ? sourceLabels.slice(0, 2).join(', ')
+            : 'Offline IS-Code Batch';
+        await runOfflineBatchEnrichment(uniqueQuestions, label);
+        setQueuedFiles([]);
+        setPastedQuestions('');
+      } else {
+        // Live Gemini AI mode (supports scanned PDFs & handwritten photos via backend)
+        setProcessStatus('Uploading files to Gemini AI & drafting custom diagrams...');
+        const filesPayload = await Promise.all(
+          queuedFiles.slice(0, 5).map(async (f) => ({
+            name: f.name,
+            dataUrl: await fileToDataUrl(f.file),
+          }))
+        );
+
+        const payload = await postJsonApi<{
+          sheetTitle?: string;
+          items?: InterviewQAItem[];
+          error?: string;
+        }>('/api/civil/interview-sheet', {
+          files: filesPayload,
+          textQuestions: pastedQuestions,
+          maxQuestions: Math.min(10, Math.max(1, maxQuestions)),
+        });
+
+        if (!Array.isArray(payload.items) || payload.items.length === 0) {
+          throw new Error(
+            payload.error ||
+              'No civil engineering questions were detected in the uploaded files.'
+          );
+        }
+
+        if (!appendMode || items.length === 0) {
+          if (payload.sheetTitle) onSheetTitleChange(payload.sheetTitle);
+          onItemsChange(payload.items);
+        } else {
+          onItemsChange([...items, ...payload.items]);
+        }
+
+        setQueuedFiles([]);
+        setPastedQuestions('');
+        setCurrentPage(1);
+      }
     } catch (err: unknown) {
       setError(
         err instanceof Error
@@ -262,6 +513,23 @@ export default function InterviewSheetView({
       );
     } finally {
       setIsProcessing(false);
+      setProcessStatus('');
+      setProcessPercent(0);
+    }
+  };
+
+  const handleLoadStarterSeries = async () => {
+    setIsProcessing(true);
+    setError(null);
+    try {
+      await runOfflineBatchEnrichment(
+        STARTER_INTERVIEW_SERIES,
+        'Pre-Installed IS-Code Top 18'
+      );
+    } finally {
+      setIsProcessing(false);
+      setProcessStatus('');
+      setProcessPercent(0);
     }
   };
 
@@ -269,24 +537,37 @@ export default function InterviewSheetView({
     if (items.length === 0) return;
     setIsExporting(true);
     setError(null);
+    setExportStatus('Preparing diagrams & site photos...');
+
     try {
-      await exportInterviewSheetToPdf(sheetTitle, items);
+      const selectedOpt =
+        exportRangeOptions.find((o) => o.value === exportRange) ??
+        exportRangeOptions[0];
+
+      await exportInterviewSheetToPdf(sheetTitle, items, {
+        startIndex: selectedOpt.start,
+        endIndex: selectedOpt.end,
+        onProgress: (_cur, _tot, phase) => {
+          setExportStatus(phase);
+        },
+      });
     } catch (err: unknown) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Failed to build PDF file. Please try again.'
+          : 'Failed to build PDF file. Try exporting a 100-question part if your device is low on memory.'
       );
     } finally {
       setIsExporting(false);
+      setExportStatus('');
     }
   };
 
-  const handleMoveItem = (index: number, direction: -1 | 1) => {
-    const target = index + direction;
+  const handleMoveItem = (globalIdx: number, direction: -1 | 1) => {
+    const target = globalIdx + direction;
     if (target < 0 || target >= items.length) return;
     const copy = [...items];
-    const [moved] = copy.splice(index, 1);
+    const [moved] = copy.splice(globalIdx, 1);
     copy.splice(target, 0, moved);
     onItemsChange(copy);
   };
@@ -310,21 +591,39 @@ export default function InterviewSheetView({
       <div className="flex flex-col gap-4 border-b border-slate-200 pb-6 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-2xl">
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl [text-wrap:balance]">
-            Interview Q&amp;A PDF Builder
+            Interview Q&amp;A PDF Builder (Up to 1,000+ Questions)
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
-            Upload a PDF or photo of civil engineering questions (or handwritten notes).
-            The studio extracts each question, writes a short interview-ready Indian
-            Standard (IS) code answer, adds a custom CAD diagram and matching site
-            photo, and exports a clean multi-page PDF.
+            Upload a civil engineering interview question PDF, TXT, CSV, or photo. Every
+            question receives a short spoken IS-code interview answer, pre-installed CAD
+            detailing diagram, and real site photograph—ready to export as a compact
+            multi-page A4 PDF even completely offline.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {items.length > 100 && (
+            <select
+              aria-label="Select PDF export range"
+              value={exportRange}
+              onChange={(e) => setExportRange(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
+            >
+              {exportRangeOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
           {items.length > 0 && (
             <button
               type="button"
-              onClick={() => onItemsChange([])}
+              onClick={() => {
+                onItemsChange([]);
+                setCurrentPage(1);
+                setExportRange('all');
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -340,7 +639,7 @@ export default function InterviewSheetView({
             {isExporting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Generating PDF...</span>
+                <span>{exportStatus || 'Building PDF...'}</span>
               </>
             ) : (
               <>
@@ -352,15 +651,15 @@ export default function InterviewSheetView({
         </div>
       </div>
 
-      {/* Upload PDF / Photos Panel */}
+      {/* Upload PDF / Text / Photos Panel */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 lg:col-span-7 space-y-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-base font-semibold text-slate-900">
-              01. Upload Question PDF or Photos
+              01. Upload 1–1,000+ Question PDF, TXT, CSV or Photos
             </h2>
             <span className="font-mono text-xs text-slate-500">
-              PDF, JPG, PNG, WebP · Up to 5 files (12 MB each)
+              PDF, TXT, CSV, JPG, PNG · Up to 40 MB
             </span>
           </div>
 
@@ -381,7 +680,7 @@ export default function InterviewSheetView({
                 fileInputRef.current?.click();
               }
             }}
-            className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-8 text-center transition-colors ${
+            className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-7 text-center transition-colors ${
               isDragging
                 ? 'border-blue-600 bg-blue-50/70'
                 : 'border-slate-300 bg-slate-50/60 hover:border-blue-400 hover:bg-slate-50'
@@ -389,17 +688,17 @@ export default function InterviewSheetView({
           >
             <FileUp className="h-7 w-7 text-blue-700" />
             <p className="mt-2.5 text-sm font-semibold text-slate-900">
-              Drop question PDF or photos here, or click to browse
+              Tap or drop interview question PDF / TXT / CSV / photos
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Supports printed exam sheets, interview PDFs, textbook pages, and
-              handwritten question photos
+              Handles huge 1,000-question civil engineering interview PDFs directly on
+              your phone — no internet needed in Offline Engine mode
             </p>
             <input
               ref={fileInputRef}
               type="file"
               multiple
-              accept="application/pdf,image/jpeg,image/png,image/webp"
+              accept="application/pdf,text/plain,text/csv,.txt,.csv,image/jpeg,image/png,image/webp"
               onChange={handleFileInputChange}
               className="hidden"
             />
@@ -414,24 +713,28 @@ export default function InterviewSheetView({
                   className="flex items-center justify-between gap-3 px-3.5 py-2.5"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    {file.mimeType === 'application/pdf' ? (
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded bg-blue-100 text-blue-800">
-                        <FileText className="h-4 w-4" />
-                      </div>
-                    ) : (
+                    {file.previewUrl ? (
                       <img
-                        src={file.dataUrl}
+                        src={file.previewUrl}
                         alt={file.name}
                         className="h-9 w-9 shrink-0 rounded border border-slate-200 object-cover"
                       />
+                    ) : (
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded bg-blue-100 text-blue-800">
+                        <FileText className="h-4 w-4" />
+                      </div>
                     )}
                     <div className="min-w-0">
                       <p className="truncate text-xs font-semibold text-slate-900">
                         {file.name}
                       </p>
                       <p className="font-mono text-[11px] text-slate-500">
-                        {file.mimeType === 'application/pdf' ? 'PDF Document' : 'Image'} ·{' '}
-                        {formatFileSize(file.sizeBytes)}
+                        {file.mimeType === 'application/pdf'
+                          ? 'PDF Document'
+                          : file.mimeType === 'text/plain'
+                            ? 'Text / CSV'
+                            : 'Image'}{' '}
+                        · {formatFileSize(file.sizeBytes)}
                       </p>
                     </div>
                   </div>
@@ -452,21 +755,31 @@ export default function InterviewSheetView({
             </div>
           )}
 
-          {/* Optional Pasted Questions / Notes */}
+          {/* Optional Pasted Questions */}
           <div>
-            <label
-              htmlFor="pasted-interview-questions"
-              className="mb-1.5 block text-xs font-medium text-slate-600"
-            >
-              Or paste additional civil engineering interview questions (optional)
-            </label>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="pasted-interview-questions"
+                className="block text-xs font-medium text-slate-600"
+              >
+                Or paste numbered interview questions (supports 1–1,000+ lines)
+              </label>
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={handleLoadStarterSeries}
+                className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0"
+              >
+                + Load Top 18 IS-Code Q&amp;As
+              </button>
+            </div>
             <textarea
               id="pasted-interview-questions"
               rows={3}
               value={pastedQuestions}
               onChange={(e) => setPastedQuestions(e.target.value)}
               placeholder={
-                '1. What is the minimum clear cover for footing, column, beam, and slab as per IS 456?\n2. Difference between one-way and two-way slab?\n3. What is the slump value for pumped concrete?'
+                '1. What is camber in highway engineering?\n2. Minimum clear cover for footing, column, beam, and slab per IS 456?\n3. Difference between one-way and two-way slab?\n4. What is the slump value for pumped concrete?'
               }
               className="w-full resize-none rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
             />
@@ -477,8 +790,52 @@ export default function InterviewSheetView({
         <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 sm:p-6 lg:col-span-5 space-y-5">
           <div className="space-y-4">
             <h2 className="text-base font-semibold text-slate-900">
-              02. Interview Sheet Settings
+              02. Processing Engine &amp; PDF Settings
             </h2>
+
+            {/* Engine Mode Selector */}
+            <div>
+              <span className="mb-1.5 block text-xs font-medium text-slate-600">
+                Processing Engine
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProcessorEngine('offline');
+                    setMaxQuestions(1000);
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-semibold transition-colors ${
+                    processorEngine === 'offline'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Cpu className="h-3.5 w-3.5 text-blue-700 shrink-0" />
+                  <span className="truncate">Offline (1,000+ Qs)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProcessorEngine('ai');
+                    setMaxQuestions((prev) => Math.min(prev, 10));
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-semibold transition-colors ${
+                    processorEngine === 'ai'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-blue-700 shrink-0" />
+                  <span className="truncate">Live Gemini AI</span>
+                </button>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                {processorEngine === 'offline'
+                  ? 'Pre-installed on-device IS-code library + 18 CAD diagrams + 12 site photos. Processes up to 1,000+ PDF/TXT questions instantly offline.'
+                  : 'Cloud Gemini Vision mode reads handwritten/scanned photos (requires public server URL in APK; up to 10 questions per batch).'}
+              </p>
+            </div>
 
             <div>
               <label
@@ -502,7 +859,7 @@ export default function InterviewSheetView({
                   htmlFor="max-questions-select"
                   className="mb-1.5 block text-xs font-medium text-slate-600"
                 >
-                  Questions per Upload
+                  Max Questions to Extract
                 </label>
                 <select
                   id="max-questions-select"
@@ -510,11 +867,21 @@ export default function InterviewSheetView({
                   onChange={(e) => setMaxQuestions(Number(e.target.value))}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
-                  <option value={3}>Up to 3 questions</option>
-                  <option value={5}>Up to 5 questions</option>
-                  <option value={6}>Up to 6 questions</option>
-                  <option value={8}>Up to 8 questions</option>
-                  <option value={10}>Up to 10 questions</option>
+                  {processorEngine === 'offline' ? (
+                    <>
+                      <option value={50}>Up to 50 questions</option>
+                      <option value={200}>Up to 200 questions</option>
+                      <option value={500}>Up to 500 questions</option>
+                      <option value={1000}>Up to 1,000 questions</option>
+                      <option value={1200}>Up to 1,200 questions</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value={5}>Up to 5 questions</option>
+                      <option value={8}>Up to 8 questions</option>
+                      <option value={10}>Up to 10 questions</option>
+                    </>
+                  )}
                 </select>
               </div>
 
@@ -548,39 +915,53 @@ export default function InterviewSheetView({
                 </div>
               </div>
             </div>
-
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600 space-y-1.5">
-              <p className="font-semibold text-slate-900">
-                What gets added to every extracted question:
-              </p>
-              <p>01. Short 20–30 second interview-ready spoken answer citing IS / IRC codes</p>
-              <p>02. 3–4 quick-recall codal numbers, cover limits, and governing formula</p>
-              <p>03. Custom vector CAD diagram + matching civil engineering site photo</p>
-              <p>04. Clean A4 multi-page PDF export ready to revise or print</p>
-            </div>
           </div>
 
-          <button
-            type="button"
-            disabled={
-              isProcessing ||
-              (queuedFiles.length === 0 && pastedQuestions.trim().length < 3)
-            }
-            onClick={handleProcessUpload}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50"
-          >
-            {isProcessing ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Reading Files &amp; Drafting Diagrams...</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="h-4 w-4" />
-                <span>Generate Short Interview Q&amp;As</span>
-              </>
+          <div className="space-y-2.5">
+            {isProcessing && processPercent > 0 && (
+              <div className="space-y-1">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full bg-blue-700 transition-all duration-150"
+                    style={{width: `${processPercent}%`}}
+                  />
+                </div>
+                <p className="font-mono text-[11px] text-slate-600">
+                  {processStatus}
+                </p>
+              </div>
             )}
-          </button>
+
+            <button
+              type="button"
+              disabled={
+                isProcessing ||
+                (queuedFiles.length === 0 && pastedQuestions.trim().length < 3)
+              }
+              onClick={handleProcessUpload}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50"
+            >
+              {isProcessing ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>{processStatus || 'Processing Questions...'}</span>
+                </>
+              ) : (
+                <>
+                  {processorEngine === 'offline' ? (
+                    <Cpu className="h-4 w-4" />
+                  ) : (
+                    <Sparkles className="h-4 w-4" />
+                  )}
+                  <span>
+                    {processorEngine === 'offline'
+                      ? 'Enrich All Questions Offline (IS Codes + CAD + Photos)'
+                      : 'Generate Short Interview Q&As with Gemini AI'}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -610,30 +991,82 @@ export default function InterviewSheetView({
         </div>
       )}
 
-      {/* Compiled Interview Q&A Deck Preview */}
+      {/* Compiled Interview Q&A Deck Preview (Paginated for 1,000+ Questions) */}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
               Compiled Interview Sheet Preview
             </h2>
             <p className="text-xs text-slate-500">
-              {items.length} question{items.length === 1 ? '' : 's'} · Edit any short
-              answer or swap site photos before clicking Export PDF.
+              Showing {visiblePageItems.length} of {filteredIndexedItems.length}{' '}
+              matching ({items.length} total) · Page {safePage} of {totalPages}
             </p>
           </div>
+
           {items.length > 0 && (
-            <button
-              type="button"
-              disabled={isExporting}
-              onClick={handleExportPdf}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-900 whitespace-nowrap shrink-0"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Download {sheetTitle.slice(0, 28)}.pdf</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="Filter Q&As or IS code..."
+                  className="w-48 rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+              <select
+                aria-label="Filter interview items by discipline"
+                value={disciplineFilter}
+                onChange={(e) => {
+                  setDisciplineFilter(
+                    e.target.value as 'All Disciplines' | CivilDiscipline
+                  );
+                  setCurrentPage(1);
+                }}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              >
+                {DISCIPLINES.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
         </div>
+
+        {/* Top Pagination Bar when > 20 items */}
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              className="inline-flex items-center gap-1 rounded border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>Previous 20</span>
+            </button>
+            <span className="font-mono text-slate-600">
+              Page {safePage} / {totalPages} · Q{(safePage - 1) * PAGE_SIZE + 1}–Q
+              {Math.min(safePage * PAGE_SIZE, filteredIndexedItems.length)}
+            </span>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex items-center gap-1 rounded border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <span>Next 20</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {items.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white px-6 py-14 text-center">
@@ -642,13 +1075,19 @@ export default function InterviewSheetView({
               Your interview PDF sheet is empty
             </p>
             <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500">
-              Upload a question PDF or photo above, paste civil engineering questions,
-              or click &ldquo;Add to PDF Sheet&rdquo; on any answer in the Workbench.
+              Upload a PDF/TXT containing up to 1,000+ civil engineering questions
+              above, paste your question bank, or click &ldquo;Load Top 18 IS-Code
+              Q&amp;As&rdquo; to preview instant offline enrichment.
             </p>
+          </div>
+        ) : visiblePageItems.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-xs text-slate-500">
+            No questions match your current filter. Clear the search box to see all{' '}
+            {items.length} questions.
           </div>
         ) : (
           <div className="space-y-6">
-            {items.map((item, idx) => {
+            {visiblePageItems.map(({item, globalIndex}) => {
               const plate =
                 PHOTO_PLATE_ASSETS[item.photoPlateId] ?? PHOTO_PLATE_ASSETS.rcc_rebar;
               const isEditing = editingId === item.id;
@@ -663,7 +1102,7 @@ export default function InterviewSheetView({
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                         <span className="font-mono font-semibold text-slate-900">
-                          Q{String(idx + 1).padStart(2, '0')}
+                          Q{String(globalIndex + 1).padStart(2, '0')}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>{item.discipline}</span>
@@ -679,7 +1118,7 @@ export default function InterviewSheetView({
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="truncate text-slate-400">
-                              Source: {item.sourceLabel}
+                              {item.sourceLabel}
                             </span>
                           </>
                         )}
@@ -705,8 +1144,8 @@ export default function InterviewSheetView({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        disabled={idx === 0}
-                        onClick={() => handleMoveItem(idx, -1)}
+                        disabled={globalIndex === 0}
+                        onClick={() => handleMoveItem(globalIndex, -1)}
                         aria-label="Move question up"
                         className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
                       >
@@ -714,8 +1153,8 @@ export default function InterviewSheetView({
                       </button>
                       <button
                         type="button"
-                        disabled={idx === items.length - 1}
-                        onClick={() => handleMoveItem(idx, 1)}
+                        disabled={globalIndex === items.length - 1}
+                        onClick={() => handleMoveItem(globalIndex, 1)}
                         aria-label="Move question down"
                         className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
                       >
@@ -753,7 +1192,7 @@ export default function InterviewSheetView({
 
                   {/* Short Interview Answer Block */}
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                         Short Interview Answer
                       </span>
@@ -788,7 +1227,7 @@ export default function InterviewSheetView({
                             key={kIdx}
                             className="flex items-start gap-2 text-xs leading-relaxed text-slate-700"
                           >
-                            <span className="mt-1 font-mono text-[10px] font-semibold text-blue-700">
+                            <span className="mt-0.5 font-mono text-[10px] font-semibold text-blue-700">
                               {String(kIdx + 1).padStart(2, '0')}
                             </span>
                             <span>{kp}</span>
@@ -800,15 +1239,13 @@ export default function InterviewSheetView({
 
                   {/* Side-by-Side CAD Diagram & Site Photo */}
                   <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                    {/* Left: CAD Diagram */}
                     <div className="space-y-2">
                       <p className="text-xs font-semibold text-slate-700">
                         Technical CAD Diagram · {item.diagramTitle}
                       </p>
-                      <SafeDiagramThumb svg={item.diagramSvg} />
+                      <SafeDiagramThumb item={item} />
                     </div>
 
-                    {/* Right: Site Reference Photo */}
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <p className="truncate text-xs font-semibold text-slate-700">
@@ -822,11 +1259,11 @@ export default function InterviewSheetView({
                               photoPlateId: e.target.value as PhotoPlateId,
                             })
                           }
-                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                          className="max-w-[170px] rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
                         >
                           {plateOptions.map((opt) => (
                             <option key={opt.id} value={opt.id}>
-                              {opt.discipline}
+                              {opt.title.slice(0, 32)}
                             </option>
                           ))}
                         </select>
@@ -863,6 +1300,39 @@ export default function InterviewSheetView({
                 </article>
               );
             })}
+          </div>
+        )}
+
+        {/* Bottom Pagination Bar */}
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => {
+                setCurrentPage((p) => Math.max(1, p - 1));
+                window.scrollTo({top: 420, behavior: 'smooth'});
+              }}
+              className="inline-flex items-center gap-1 rounded border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>Previous 20</span>
+            </button>
+            <span className="font-mono text-slate-600">
+              Page {safePage} of {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => {
+                setCurrentPage((p) => Math.min(totalPages, p + 1));
+                window.scrollTo({top: 420, behavior: 'smooth'});
+              }}
+              className="inline-flex items-center gap-1 rounded border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <span>Next 20</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
       </div>

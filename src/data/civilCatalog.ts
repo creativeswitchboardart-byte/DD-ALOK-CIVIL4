@@ -83,6 +83,72 @@ export const PHOTO_PLATE_ASSETS: Record<PhotoPlateId, PhotoPlateAsset> = {
     sampleQuestion:
       'Explain crack-width control, minimum concrete grade, and joint detailing for RCC liquid-retaining tanks as per IS 3370:2021.',
   },
+  rcc_slab_mesh: {
+    id: 'rcc_slab_mesh',
+    title: 'Two-Way RCC Slab Rebar Mesh, Chairs & Cover Blocks',
+    discipline: 'RCC & Structural',
+    src: '/src/assets/images/civil_rcc_slab_mesh_1798381786587.jpg',
+    caption:
+      'Top and bottom TMT slab reinforcement mesh with bent-up cranked bars over supports, steel spacer chairs, concrete cover blocks, and plywood shuttering.',
+    primaryCodes: ['IS 456:2000', 'IS 2502:1963', 'IS 1786:2008'],
+    sampleQuestion:
+      'Explain the difference between one-way and two-way RCC slabs, cranked bar detailing, and minimum cover per IS 456:2000.',
+  },
+  brick_masonry: {
+    id: 'brick_masonry',
+    title: 'English Bond Brickwork Masonry, Plumb Bob & Lintel',
+    discipline: 'RCC & Structural',
+    src: '/src/assets/images/civil_brick_masonry_1798381789293.jpg',
+    caption:
+      'First-class clay brick masonry wall laid in English bond with uniform 10 mm cement-sand mortar joints, plumb-bob verticality check, and cast RCC lintel band.',
+    primaryCodes: ['IS 2212:1991', 'IS 1077:1992', 'IS 1200 (Part 3)'],
+    sampleQuestion:
+      'Explain English bond vs Flemish bond brickwork, brick classes, mortar ratios, and IS 1200 opening deduction rules.',
+  },
+  concrete_pour: {
+    id: 'concrete_pour',
+    title: 'Ready-Mix Concrete Pour, Needle Vibrator & Curing',
+    discipline: 'Concrete Technology',
+    src: '/src/assets/images/civil_concrete_pour_1798381787104.jpg',
+    caption:
+      'RMC boom pump placing fresh structural concrete into slab formwork while a site technician compacts with a 40 mm immersion needle vibrator to prevent honeycombing.',
+    primaryCodes: ['IS 456:2000', 'IS 4926:2003', 'IS 10262:2019'],
+    sampleQuestion:
+      'What are the causes and prevention of concrete bleeding, segregation, honeycombing, and minimum curing periods per IS 456:2000?',
+  },
+  retaining_wall: {
+    id: 'retaining_wall',
+    title: 'RCC Cantilever Retaining Wall, Weep Holes & Backfill',
+    discipline: 'Geotechnical & Foundation',
+    src: '/src/assets/images/civil_retaining_wall_1798381786684.jpg',
+    caption:
+      'Reinforced concrete cantilever retaining wall stem showing PVC weep holes, granular filter drainage blanket behind the heel, and compacted earth backfill.',
+    primaryCodes: ['IS 14458 (Part 2)', 'IS 456:2000', 'IS 1904:1986'],
+    sampleQuestion:
+      'Explain stability checks (overturning, sliding, bearing) and weep hole drainage design for an RCC cantilever retaining wall.',
+  },
+  soil_lab: {
+    id: 'soil_lab',
+    title: 'Geotechnical Lab — Proctor Compaction, CBR & Sieves',
+    discipline: 'Geotechnical & Foundation',
+    src: '/src/assets/images/civil_soil_lab_1798381788005.jpg',
+    caption:
+      'Soil mechanics testing bench with IS brass sieve shaker stack, Standard Proctor compaction mould and rammer, Casagrande liquid limit cup, and CBR loading press.',
+    primaryCodes: ['IS 2720 (Parts 5, 7, 8, 16)', 'IS 1498:1970'],
+    sampleQuestion:
+      'Compare Standard Proctor vs Modified Proctor compaction tests and explain CBR and Atterberg limits as per IS 2720.',
+  },
+  psc_bridge: {
+    id: 'psc_bridge',
+    title: 'Prestressed Concrete (PSC) Box Girder Viaduct & Bearings',
+    discipline: 'Steel & Bridges',
+    src: '/src/assets/images/civil_psc_bridge_1798381788883.jpg',
+    caption:
+      'Elevated segmental prestressed concrete box-girder highway bridge resting on elastomeric bearings over reinforced concrete pier caps with post-tensioning ducts.',
+    primaryCodes: ['IS 1343:2012', 'IRC:112-2020', 'IRC:6-2017'],
+    sampleQuestion:
+      'Explain pre-tensioning vs post-tensioning, prestress losses, and minimum concrete grade as per IS 1343:2012 and IRC:112.',
+  },
 };
 
 export const QUICK_SAMPLE_QUESTIONS: Array<{
@@ -348,6 +414,136 @@ export const IS_CODE_DIRECTORY: IsCodeDirectoryEntry[] = [
       'Standard quantity surveying and billing measurement rules for earthwork, concrete, brickwork, plastering, steelwork, openings deductions, and bar bending schedules.',
     sampleQuestion:
       'Explain deduction rules for openings in brickwork masonry and plastering measurements as per IS 1200 Part 3 and Part 12.',
+  },
+  {
+    code: 'IS 2502',
+    year: '1963',
+    title: 'Code of Practice for Bending and Fixing of Bars for Concrete Reinforcement',
+    discipline: 'RCC & Structural',
+    scope:
+      'Standard bar bending schedule (BBS) shapes, bend deductions (45°, 90°, 135°, 180°), hook allowances, stirrup cutting length, and tolerance limits.',
+    sampleQuestion:
+      'How do you calculate Bar Bending Schedule (BBS) cutting length, bend deductions, and unit weight of steel (D²/162) per IS 2502?',
+  },
+  {
+    code: 'IS 1343',
+    year: '2012',
+    title: 'Prestressed Concrete — Code of Practice',
+    discipline: 'Steel & Bridges',
+    scope:
+      'Pre-tensioned and post-tensioned concrete members, minimum concrete grades (M30/M40), immediate & time-dependent prestress losses, and anchorage zone detailing.',
+    sampleQuestion:
+      'What are the immediate and time-dependent losses of prestress and minimum concrete grades per IS 1343:2012?',
+  },
+  {
+    code: 'IRC:73',
+    year: '1980',
+    title: 'Geometric Design Standards for Rural (Non-Urban) Highways',
+    discipline: 'Highway & Surveying',
+    scope:
+      'Highway camber/cross-slope values by pavement type, sight distances (SSD/OSD), design speed, horizontal curve radii, and gradient limits.',
+    sampleQuestion:
+      'What is camber in highway engineering, its recommended values for different road surfaces, and superelevation limits per IRC:73?',
+  },
+  {
+    code: 'IRC:38',
+    year: '1988',
+    title: 'Guidelines for Design of Horizontal Curves for Highways and Design Tables',
+    discipline: 'Highway & Surveying',
+    scope:
+      'Superelevation (e + f = V²/127R), transition curve length (spiral), extra mechanical & psychological widening, and setback distance.',
+    sampleQuestion:
+      'Explain superelevation formula, equilibrium vs maximum superelevation (7% / 10%), and extra widening on curves per IRC:38.',
+  },
+  {
+    code: 'IRC:112',
+    year: '2020',
+    title: 'Code of Practice for Concrete Road Bridges',
+    discipline: 'Steel & Bridges',
+    scope:
+      'Limit state design of reinforced and prestressed concrete highway bridges, box girders, piers, crack width checks, and durability cover.',
+    sampleQuestion:
+      'What are the key limit state design and durability cover provisions for concrete road bridges under IRC:112-2020?',
+  },
+  {
+    code: 'IS 73',
+    year: '2013',
+    title: 'Paving Bitumen — Specification (VG-10, VG-20, VG-30, VG-40)',
+    discipline: 'Highway & Surveying',
+    scope:
+      'Viscosity-graded paving bitumen specifications, absolute & kinematic viscosity, penetration, softening point (Ring & Ball), ductility, and flash point.',
+    sampleQuestion:
+      'Compare VG-10, VG-30, and VG-40 paving bitumen grades and key laboratory tests (penetration, softening point, ductility) per IS 73:2013.',
+  },
+  {
+    code: 'IS 14458 (Part 2)',
+    year: '1997',
+    title: 'Guidelines for Retaining Wall for Hill Area — Design of Retaining/Breast Walls',
+    discipline: 'Geotechnical & Foundation',
+    scope:
+      'Active earth pressure (Rankine/Coulomb), factor of safety against overturning (≥ 2.0) and sliding (≥ 1.5), middle-third eccentricity rule, and weep holes.',
+    sampleQuestion:
+      'What are the stability factors of safety and weep hole spacing requirements for RCC cantilever retaining walls per IS 14458?',
+  },
+  {
+    code: 'IS 1905',
+    year: '1987',
+    title: 'Code of Practice for Structural Use of Unreinforced Masonry',
+    discipline: 'RCC & Structural',
+    scope:
+      'Permissible compressive stress in brick/stone masonry, slenderness ratio limits (≤ 27), mortar grades (H1, M1, L1), and lateral support.',
+    sampleQuestion:
+      'Explain slenderness ratio limits, basic compressive stress, and mortar grades for load-bearing brick masonry per IS 1905:1987.',
+  },
+  {
+    code: 'IS 2212',
+    year: '1991',
+    title: 'Code of Practice for Brickwork',
+    discipline: 'RCC & Structural',
+    scope:
+      'Brick soaking, frog positioning upward, English & Flemish bond laying, 10 mm mortar joint thickness, maximum 1.0–1.5 m lift per day, and curing.',
+    sampleQuestion:
+      'Explain English bond vs Flemish bond brickwork, joint thickness, daily lift height limit, and curing per IS 2212:1991.',
+  },
+  {
+    code: 'IS 1077',
+    year: '1992',
+    title: 'Common Burnt Clay Building Bricks — Specification',
+    discipline: 'Concrete Technology',
+    scope:
+      'Standard modular brick size (190 × 90 × 90 mm), nominal size (200 × 100 × 100 mm), compressive strength classes (3.5 to 35 MPa), water absorption (≤ 20%), and efflorescence.',
+    sampleQuestion:
+      'What are the standard brick dimensions, compressive strength classes, and maximum water absorption limits per IS 1077:1992?',
+  },
+  {
+    code: 'IS 4926',
+    year: '2003',
+    title: 'Ready-Mixed Concrete — Code of Practice',
+    discipline: 'Concrete Technology',
+    scope:
+      'RMC batching tolerances, transit mixer agitation time limits, slump retention checks at site discharge, and sampling frequency.',
+    sampleQuestion:
+      'What are the batching tolerances, maximum discharge time, and site slump acceptance criteria for Ready-Mixed Concrete per IS 4926:2003?',
+  },
+  {
+    code: 'IS 16700',
+    year: '2023',
+    title: 'Criteria for Structural Safety of Tall Concrete Buildings',
+    discipline: 'RCC & Structural',
+    scope:
+      'High-rise buildings (> 50 m), lateral drift limits, wind-induced acceleration, P-Delta effects, minimum concrete grade M30, and shear wall systems.',
+    sampleQuestion:
+      'What are the lateral drift limits, wind acceleration checks, and structural system rules for tall concrete buildings per IS 16700?',
+  },
+  {
+    code: 'IS 4082',
+    year: '1996',
+    title: 'Stacking and Storage of Construction Materials and Components at Site',
+    discipline: 'Concrete Technology',
+    scope:
+      'Safe site stacking heights for cement bags (max 10 bags high, 300 mm from wall, raised dunnage), reinforcement bars, aggregates, bricks, and timber.',
+    sampleQuestion:
+      'What are the site storage and stacking rules for cement bags, TMT steel bars, and bricks as per IS 4082:1996?',
   },
 ];
 

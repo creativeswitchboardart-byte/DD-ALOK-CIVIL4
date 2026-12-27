@@ -13,12 +13,14 @@ import {
   Check,
   Columns2,
   Copy,
+  Cpu,
   FileImage,
   FilePlus2,
   FileUp,
   Loader2,
   Printer,
   Send,
+  Sparkles,
   X,
 } from 'lucide-react';
 import CadDiagramViewer from './components/CadDiagramViewer';
@@ -31,8 +33,10 @@ import {
   DEFAULT_QUESTION,
   DEFAULT_SHOWCASE_BRIEF,
   DISCIPLINES,
+  IS_CODE_DIRECTORY,
   QUICK_SAMPLE_QUESTIONS,
 } from './data/civilCatalog';
+import {answerCivilQuestionOffline} from './data/offlineCivilEngine';
 import type {
   CivilDiscipline,
   EngineeringBrief,
@@ -47,11 +51,13 @@ import {
   isNativeAndroidApp,
   postJsonApi,
   setCustomApiBaseUrl,
+  shouldDefaultToOfflineEngine,
   testBackendHealth,
 } from './utils/apiBase';
 
 type ActiveView = 'workbench' | 'interview' | 'codes' | 'plates' | 'saved';
 type VisualTab = 'diagram' | 'photo' | 'split';
+type EngineMode = 'offline' | 'online';
 
 const STORAGE_KEY = 'is_draft_studio_saved_briefs_v1';
 const INTERVIEW_STORAGE_KEY = 'is_draft_studio_interview_sheet_v1';
@@ -143,6 +149,9 @@ export default function App() {
   >(undefined);
   const [isDefaultShowcase, setIsDefaultShowcase] = useState<boolean>(true);
 
+  const [engineMode, setEngineMode] = useState<EngineMode>(() =>
+    shouldDefaultToOfflineEngine() ? 'offline' : 'online'
+  );
   const [visualTab, setVisualTab] = useState<VisualTab>('diagram');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -181,15 +190,30 @@ export default function App() {
 
   useEffect(() => {
     try {
+      // Strip redundant SVG strings when diagramId is present so large interview decks fit comfortably in localStorage
+      const compactItems = interviewItems.slice(0, 300).map((it) =>
+        it.diagramId ? {...it, diagramSvg: ''} : it
+      );
       localStorage.setItem(
         INTERVIEW_STORAGE_KEY,
         JSON.stringify({
           title: interviewSheetTitle,
-          items: interviewItems.slice(0, 25),
+          items: compactItems,
         })
       );
     } catch {
-      // Ignore storage quota issues
+      // Fallback: save first 40 items if quota exceeded
+      try {
+        const tiny = interviewItems.slice(0, 40).map((it) =>
+          it.diagramId ? {...it, diagramSvg: ''} : it
+        );
+        localStorage.setItem(
+          INTERVIEW_STORAGE_KEY,
+          JSON.stringify({title: interviewSheetTitle, items: tiny})
+        );
+      } catch {
+        // Ignore storage quota issues
+      }
     }
   }, [interviewSheetTitle, interviewItems]);
 
@@ -230,6 +254,7 @@ export default function App() {
     code?: string;
     isFollowUp?: boolean;
     imageOverride?: string | null;
+    forceEngine?: EngineMode;
   }) => {
     const trimmed = options.question.trim();
     if (!trimmed) {
@@ -237,14 +262,44 @@ export default function App() {
       return;
     }
 
+    const activeEngine = options.forceEngine ?? engineMode;
+    const imageToSend =
+      options.imageOverride !== undefined ? options.imageOverride : attachedImage;
+
     setActiveView('workbench');
-    setIsLoading(true);
     setErrorMessage(null);
     setIsConnectionError(false);
     setServerStatusNote(null);
 
-    const imageToSend =
-      options.imageOverride !== undefined ? options.imageOverride : attachedImage;
+    // Pre-installed Offline IS-Code Library (instant, works 100% standalone inside Android APK)
+    if (activeEngine === 'offline') {
+      const offlineBrief = answerCivilQuestionOffline({
+        question: trimmed,
+        discipline: options.discipline ?? selectedDiscipline,
+        codeFocus: options.code ?? codeFocus,
+        interviewMode: shortInterviewMode,
+      });
+      setCurrentQuestion(trimmed);
+      setCurrentBrief(offlineBrief);
+      setCurrentAttachedPreview(imageToSend || undefined);
+      setIsDefaultShowcase(false);
+      setQuestionInput('');
+      setFollowUpInput('');
+      setLastFailedQuestion('');
+      clearAttachment();
+
+      const newRecord: SavedBriefRecord = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        question: trimmed,
+        generatedAt: new Date().toISOString(),
+        attachedImagePreview: imageToSend || undefined,
+        brief: offlineBrief,
+      };
+      setSavedBriefs((prev) => [newRecord, ...prev].slice(0, 20));
+      return;
+    }
+
+    setIsLoading(true);
 
     try {
       const payload = await postJsonApi<{
@@ -547,18 +602,45 @@ export default function App() {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span className="font-mono">IS 456</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono">IS 800</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono">IS 1893</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono">IS 13920</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono">IS 10262</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono">IRC:37</span>
+                {/* Explicit Engine Mode Switch (Pre-Installed Offline IS-Code Library vs Live Gemini AI) */}
+                <div className="flex flex-col items-start gap-1.5 lg:items-end shrink-0">
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEngineMode('offline');
+                        setErrorMessage(null);
+                        setIsConnectionError(false);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                        engineMode === 'offline'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Cpu className="h-3.5 w-3.5 text-blue-700" />
+                      <span>Offline IS-Code Library</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEngineMode('online')}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                        engineMode === 'online'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-blue-700" />
+                      <span>Live Gemini AI</span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500">
+                    <span>{IS_CODE_DIRECTORY.length} IS/IRC Codes</span>
+                    <span aria-hidden="true">·</span>
+                    <span>18 CAD Diagrams</span>
+                    <span aria-hidden="true">·</span>
+                    <span>12 Site Photos</span>
+                  </div>
                 </div>
               </div>
 
@@ -699,7 +781,7 @@ export default function App() {
                     onClick={() => setActiveView('codes')}
                     className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
                   >
-                    Browse 22 IS Codes
+                    Browse {IS_CODE_DIRECTORY.length} IS Codes
                   </button>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -762,41 +844,70 @@ export default function App() {
                 </div>
 
                 {isConnectionError && (
-                  <div className="border-t border-amber-200 pt-3 space-y-2">
-                    <label
-                      htmlFor="published-server-url"
-                      className="block text-xs font-semibold text-amber-950"
-                    >
-                      Published Server URL (Public Cloud Run URL)
-                    </label>
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <input
-                        id="published-server-url"
-                        type="url"
-                        value={serverUrlInput}
-                        onChange={(e) => setServerUrlInput(e.target.value)}
-                        placeholder="https://your-published-app.a.run.app"
-                        className="min-w-0 flex-1 rounded-md border border-amber-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                      />
+                  <div className="border-t border-amber-200 pt-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-white px-3 py-2.5">
+                      <p className="text-xs text-slate-700">
+                        Want an instant offline answer using the pre-installed BIS/IRC
+                        codes, CAD diagrams, and site photos?
+                      </p>
                       <button
                         type="button"
-                        disabled={testingServer || !serverUrlInput.trim()}
-                        onClick={handleSaveServerUrlAndRetry}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                        onClick={() => {
+                          setEngineMode('offline');
+                          const q = lastFailedQuestion || questionInput;
+                          if (q.trim()) {
+                            void submitEngineeringQuestion({
+                              question: q,
+                              forceEngine: 'offline',
+                            });
+                          } else {
+                            setErrorMessage(null);
+                            setIsConnectionError(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
                       >
-                        {testingServer ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            <span>Checking...</span>
-                          </>
-                        ) : (
-                          <span>Save &amp; Retry</span>
-                        )}
+                        <Cpu className="h-3.5 w-3.5" />
+                        <span>Use Offline IS-Code Library</span>
                       </button>
                     </div>
-                    {serverStatusNote && (
-                      <p className="text-xs text-amber-900">{serverStatusNote}</p>
-                    )}
+
+                    <div className="space-y-2">
+                      <label
+                        htmlFor="published-server-url"
+                        className="block text-xs font-semibold text-amber-950"
+                      >
+                        Or enter Published Server URL (for Live Gemini AI in APK)
+                      </label>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <input
+                          id="published-server-url"
+                          type="url"
+                          value={serverUrlInput}
+                          onChange={(e) => setServerUrlInput(e.target.value)}
+                          placeholder="https://your-published-app.a.run.app"
+                          className="min-w-0 flex-1 rounded-md border border-amber-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={testingServer || !serverUrlInput.trim()}
+                          onClick={handleSaveServerUrlAndRetry}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                        >
+                          {testingServer ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <span>Checking...</span>
+                            </>
+                          ) : (
+                            <span>Save &amp; Retry</span>
+                          )}
+                        </button>
+                      </div>
+                      {serverStatusNote && (
+                        <p className="text-xs text-amber-900">{serverStatusNote}</p>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

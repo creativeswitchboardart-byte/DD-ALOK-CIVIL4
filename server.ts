@@ -119,6 +119,42 @@ Available verified civil engineering field photography plates (pick 1 or 2 most 
    - Sharp-crested V-notch / trapezoidal discharge weir with nappe flow: (66, 76)
    - Rectangular concrete open hydraulic conveyance channel: (74, 48)
    - Exposed vertical construction joint & perimeter walkway guardrail: (55, 62)
+7. "rcc_slab_mesh": Two-way RCC floor slab reinforcement mesh, cranked bars, spacer chairs & concrete cover blocks.
+   Key visible landmarks (xPercent, yPercent):
+   - Main bottom & distribution TMT rebar grid spacing: (45, 58)
+   - Cranked / bent-up top reinforcement over beam support: (28, 36)
+   - Steel spacer chair supporting top mesh layer: (62, 46)
+   - Precast cement-mortar clear cover block (20 mm) on shuttering: (54, 74)
+8. "brick_masonry": English bond first-class clay brick masonry wall with 10 mm mortar joints, plumb bob & RCC lintel.
+   Key visible landmarks (xPercent, yPercent):
+   - Alternate header and stretcher courses (English bond): (42, 58)
+   - Uniform 10 mm cement-sand mortar bed and vertical joints: (58, 66)
+   - Plumb bob and mason line checking verticality: (28, 42)
+   - Cast-in-situ RCC lintel beam over masonry opening: (52, 26)
+9. "concrete_pour": Ready-mix concrete boom pump placing concrete into slab formwork with immersion needle vibrator compaction.
+   Key visible landmarks (xPercent, yPercent):
+   - Concrete pump hose discharging fresh RMC into shuttering: (42, 34)
+   - 40 mm immersion needle vibrator expelling entrapped air: (56, 62)
+   - Wooden screed leveling fresh concrete top finish: (74, 58)
+   - Tied slab rebar mesh ahead of pouring front: (24, 68)
+10. "retaining_wall": RCC cantilever retaining wall stem with PVC weep holes, filter media & compacted backfill.
+   Key visible landmarks (xPercent, yPercent):
+   - Cast RCC retaining wall vertical stem face: (44, 48)
+   - Circular PVC weep holes draining hydrostatic pore pressure: (52, 62)
+   - Granular crushed-stone filter drainage layer behind stem: (76, 46)
+   - Heel & toe footing base key foundation line: (36, 82)
+11. "soil_lab": Geotechnical soil mechanics laboratory bench with IS brass sieves, Proctor compaction mould & CBR press.
+   Key visible landmarks (xPercent, yPercent):
+   - Stacked brass IS sieve analysis set (4.75 mm to 75 micron): (26, 46)
+   - Standard Proctor compaction steel mould and drop rammer: (52, 58)
+   - Casagrande liquid limit cup and grooving tool: (42, 74)
+   - CBR penetration loading frame with dial gauge: (74, 48)
+12. "psc_bridge": Segmental prestressed concrete (PSC) box-girder highway bridge resting on elastomeric bearings & RCC piers.
+   Key visible landmarks (xPercent, yPercent):
+   - Precast segmental PSC box girder superstructure: (50, 34)
+   - Elastomeric / POT-PTFE bridge bearings over pier cap: (48, 56)
+   - Reinforced concrete pier cap and flared bridge pier shaft: (48, 72)
+   - Post-tensioning cable anchorage / diaphragm zone: (70, 42)
 `;
 
 const CIVIL_RESPONSE_SCHEMA = {
@@ -250,6 +286,12 @@ const CIVIL_RESPONSE_SCHEMA = {
               'steel_truss',
               'highway_pavement',
               'hydraulic_water',
+              'rcc_slab_mesh',
+              'brick_masonry',
+              'concrete_pour',
+              'retaining_wall',
+              'soil_lab',
+              'psc_bridge',
             ],
           },
           relevanceNote: {type: 'string'},
@@ -377,6 +419,12 @@ const INTERVIEW_SHEET_SCHEMA = {
               'steel_truss',
               'highway_pavement',
               'hydraulic_water',
+              'rcc_slab_mesh',
+              'brick_masonry',
+              'concrete_pour',
+              'retaining_wall',
+              'soil_lab',
+              'psc_bridge',
             ],
           },
           photoCaption: {
@@ -420,9 +468,15 @@ YOUR TASK:
    - NEVER use <script>, <foreignObject>, external <image>, or inline event handlers.
 5. For EVERY question, pick the single most relevant verified site photo plate from:
    - "rcc_rebar" (RCC beam-column rebar cage, stirrups, 135° hooks, formwork)
+   - "rcc_slab_mesh" (Two-way RCC slab rebar mesh, cranked bars, spacer chairs, cover blocks)
+   - "brick_masonry" (English bond brickwork masonry, 10mm mortar joints, plumb bob, RCC lintel)
    - "concrete_slump" (Slump cone workability test, tamping rod, scale, 150mm cube moulds)
+   - "concrete_pour" (RMC concrete pump pour, immersion needle vibrator compaction, curing)
    - "pile_foundation" (Deep excavation, shoring, PCC bed, pile caps, raft rebar mat)
+   - "retaining_wall" (RCC cantilever retaining wall stem, PVC weep holes, granular backfill)
+   - "soil_lab" (Geotechnical lab IS sieves, Proctor compaction mould, Atterberg & CBR press)
    - "steel_truss" (Steel truss bolted gusset plate, rolled I-section girders, bracing)
+   - "psc_bridge" (Prestressed concrete PSC box girder viaduct, elastomeric bearings, pier cap)
    - "highway_pavement" (Highway GSB/DBM pavement layers, rollers, paver, Total Station survey)
    - "hydraulic_water" (RCC circular water clarifier tank & V-notch spillway weir channel)
 `;

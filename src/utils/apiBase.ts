@@ -73,6 +73,17 @@ function isPreviewAuthUrl(url: string): boolean {
   return /ais-(?:pre|dev)-[^/]+\.run\.app/i.test(url);
 }
 
+/**
+ * In the packaged Android APK, default to the pre-installed Offline IS-Code Library
+ * unless the user has explicitly configured a public (non-preview) server URL.
+ */
+export function shouldDefaultToOfflineEngine(): boolean {
+  if (!isNativeAndroidApp()) return false;
+  const custom = getCustomApiBaseUrl();
+  if (custom && !isPreviewAuthUrl(custom)) return false;
+  return true;
+}
+
 export async function testBackendHealth(baseUrl: string): Promise<{
   ok: boolean;
   message: string;
