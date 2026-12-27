@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import {PHOTO_PLATE_ASSETS} from '../data/civilCatalog';
 import type {InterviewQAItem, PhotoPlateId} from '../types/civil';
+import {apiUrl} from '../utils/apiBase';
 import {exportInterviewSheetToPdf} from '../utils/exportInterviewPdf';
 
 interface UploadedSourceFile {
@@ -222,7 +223,7 @@ export default function InterviewSheetView({
     setError(null);
 
     try {
-      const response = await fetch('/api/civil/interview-sheet', {
+      const response = await fetch(apiUrl('/api/civil/interview-sheet'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({

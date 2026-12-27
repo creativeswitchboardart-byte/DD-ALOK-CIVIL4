@@ -41,6 +41,7 @@ import type {
   PhotoPlateAsset,
   SavedBriefRecord,
 } from './types/civil';
+import {apiUrl} from './utils/apiBase';
 
 type ActiveView = 'workbench' | 'interview' | 'codes' | 'plates' | 'saved';
 type VisualTab = 'diagram' | 'photo' | 'split';
@@ -230,7 +231,7 @@ export default function App() {
       options.imageOverride !== undefined ? options.imageOverride : attachedImage;
 
     try {
-      const response = await fetch('/api/civil/ask', {
+      const response = await fetch(apiUrl('/api/civil/ask'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
